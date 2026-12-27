@@ -33,6 +33,7 @@ LAMPORTS = 1_000_000_000
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 
 MAX_BOOST_AGE = 300  # seconds; an older payment is a stale row, not a new boost
+PAYMENT_WAITS = (0, 1, 2, 5, 10, 20, 30)  # payment lists are cached for up to 60 s, so keep asking a little longer
 MIN_ROUND_TRIP = 0.5  # buying and instantly selling must return at least half
 TAKE_PROFIT = 2.3  # +130%
 LIQUIDITY_FLOOR = 0.5  # exit when liquidity falls to half of what it was at entry
@@ -272,13 +273,16 @@ class Sniper:
 
     async def paid_at(self, token: str) -> float | None:
         """When a single payment of at least `min_boost` was made, if that was just now."""
-        for attempt in range(3):
-            if attempt:
-                await asyncio.sleep(1)
+        latest = 0.0
+        for wait in PAYMENT_WAITS:
+            await asyncio.sleep(wait)
             boosts = (await self.dex.get_orders("solana", token)).get("boosts") or []
             times = [b["paymentTimestamp"] / 1000 for b in boosts if (b.get("amount") or 0) >= self.min_boost]
-            if times and time() - max(times) <= MAX_BOOST_AGE:
-                return max(times)
+            latest = max([latest, *times])
+            if time() - latest <= MAX_BOOST_AGE:
+                return latest
+        if latest:
+            self.emit("skip", f"{token} last {self.min_boost:g}+ boost was paid {(time() - latest) / 60:.0f} min ago, too old")
         return None
 
     def _handle_rows(self, source: str, rows: list[dict[str, Any]]) -> None:

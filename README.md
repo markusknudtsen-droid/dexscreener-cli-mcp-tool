@@ -270,6 +270,37 @@ Three live modes that auto-refresh and keep your terminal updated. Press `Ctrl+C
 - `1`/`2` keys to switch chains (if `--watch-chains` is set)
 - `s` to cycle sort mode, `j/k` to navigate, `c` to copy address
 
+### Boost Sniper (`ds snipe`)
+
+Buys Solana tokens that get a **single new boost payment of 30 or more**, then handles the exit. It is **paper trading by default**: real prices, no money.
+
+```bash
+ds snipe                       # paper trading, safe to leave running
+ds snipe --live --amount 0.01  # real money, small first test
+```
+
+| Step | What it does |
+|------|--------------|
+| Skip traps | Skips tokens whose creator can freeze, print, tax or block them, and tokens that cannot be sold |
+| Buy | 0.1 SOL per token (`--amount`), once per token, at most 1.5 SOL per 24 hours (`--daily-cap`) |
+| Take profit | Sells half at +130%. The other half is yours to sell from your wallet |
+| Danger | Sells everything if locked liquidity drops 20 points, liquidity halves, or RugCheck reports a rug pull |
+
+**Going live**
+
+1. Create a **new** Solana wallet that holds only what you can afford to lose.
+2. Get two free keys: [Helius](https://dashboard.helius.dev) (Solana connection) and [Jupiter](https://developers.jup.ag/portal) (swaps). Dexscreener needs no key.
+3. Copy `.env.example` to `.env` and fill in the three sniper lines. **Never share `SOLANA_PRIVATE_KEY`.**
+4. Run `ds doctor`, then `ds snipe --live --amount 0.01`.
+
+**Know the risks**
+
+- Run paper mode for a day first. Each buy shows how many seconds after payment the boost became visible. Boosts older than 5 minutes are skipped.
+- Boosts are paid advertising, not a quality signal. Most of these tokens lose value.
+- There is no regular stop-loss. A price fall of about 75% also halves liquidity, which does trigger a sale.
+- A rug pull can happen in one transaction, faster than any bot can sell.
+- Exits only work while the bot is running, so keep the computer on.
+
 ### Setup & Maintenance
 
 | Command | What it does |

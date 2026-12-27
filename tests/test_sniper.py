@@ -168,6 +168,25 @@ def test_needs_one_recent_payment_of_30(make, payments, buys) -> None:
     assert (MINT in bot.positions) is buys
 
 
+def test_payment_that_shows_up_late_in_the_cached_list_is_still_found(make) -> None:
+    bot = make()
+    answers = [[(30, 9000)], [(30, 9000)], [(30, 9000), (50, 40)]]
+
+    async def orders(_chain: str, _token: str) -> dict[str, Any]:
+        bot.dex.payments = answers.pop(0)
+        return await FakeDex.get_orders(bot.dex, _chain, _token)
+
+    bot.dex.get_orders = orders
+    assert time() - asyncio.run(bot.paid_at(MINT)) == pytest.approx(40, abs=2)
+
+
+def test_too_old_boost_is_reported_with_its_age(make) -> None:
+    bot = make()
+    bot.dex.payments = [(30, 1200)]
+    assert asyncio.run(bot.paid_at(MINT)) is None
+    assert "20 min ago" in bot.events[-1][1]
+
+
 # ── Traps ───────────────────────────────────────────────────────────
 
 
