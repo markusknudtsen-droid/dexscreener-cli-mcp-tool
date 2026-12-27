@@ -33,13 +33,17 @@ LAMPORTS = 1_000_000_000
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 
 MAX_BOOST_AGE = 300  # seconds; an older payment is a stale row, not a new boost
-PAYMENT_WAITS = (0, 1, 2, 5, 10, 20, 30)  # payment lists are cached for up to 60 s, so keep asking a little longer
+PAYMENT_WAITS = (0, 1, 2, 3, 4, 10, 20, 30)  # payment lists are cached for up to 60 s, so keep asking a little longer
 MIN_ROUND_TRIP = 0.5  # buying and instantly selling must return at least half
 TAKE_PROFIT = 2.3  # +130%
 LIQUIDITY_FLOOR = 0.5  # exit when liquidity falls to half of what it was at entry
 LP_UNLOCK_POINTS = 20  # exit when locked LP drops this many percentage points
 PRICE_INTERVAL = 5
 BALANCE_INTERVAL = 60
+RECORD_WAIT = 10  # seconds before a newly listed boost without a payment record is bought anyway
+SETTLE_IN = 120  # seconds after the start in which such a boost may have been paid before it
+CONFIRM_WITHIN = 600  # seconds such a buy may be held without any boost payment showing up
+CONFIRM_INTERVAL = 30
 REST_INTERVAL = 10
 STREAM_REFRESH = 5  # about 10 connections a minute; the documented limit is 60
 PRIORITY_FEE = 500_000  # lamports (0.0005 SOL) per live swap, to land ahead of others when blocks are full
@@ -213,7 +217,10 @@ class Sniper:
         keypair: Keypair | None = None,
         store: StateStore | None = None,
         min_liquidity: float = 4000,
+        max_age_hours: float = 24,
     ) -> None:
+        self.max_age_hours = max_age_hours
+        self.started = time()
         self.min_liquidity = min_liquidity
         self.dex = dex
         self.chain = chain
@@ -232,6 +239,8 @@ class Sniper:
         )
         self._ssl = httpx.create_ssl_context()
         self._known: dict[str, set[tuple[Any, ...]]] = {}
+        # Every token seen in a list -> did it first appear after the start, with one big enough boost?
+        self._newly_listed: dict[str, bool] = {}
         self._busy: set[str] = set()
         self._strikes: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
@@ -272,19 +281,37 @@ class Sniper:
         known = self._known.setdefault(source, set())
         fresh = [] if first else list(dict.fromkeys(k[0] for k in keys - known))
         known |= keys
+        listed: dict[str, float] = {}
+        for r in rows:
+            if r.get("chainId") == "solana":
+                listed[r["tokenAddress"]] = max(listed.get(r["tokenAddress"], 0), r.get("amount") or 0)
+        for token, amount in listed.items():
+            if first:
+                self._newly_listed[token] = False
+            else:
+                self._newly_listed.setdefault(token, amount >= self.min_boost)
         return [t for t in fresh if t not in self.positions and t not in self._busy]
 
     async def paid_at(self, token: str) -> float | None:
-        """When a single payment of at least `min_boost` was made, if that was just now."""
-        latest = 0.0
+        """When a single payment of at least `min_boost` was made, if that was just now.
+
+        0 means: newly listed, but Dexscreener has no record of the payment (that happens).
+        """
+        latest, waited = 0.0, 0
         for wait in PAYMENT_WAITS:
             await asyncio.sleep(wait)
+            waited += wait
             boosts = (await self.dex.get_orders("solana", token)).get("boosts") or []
             times = [b["paymentTimestamp"] / 1000 for b in boosts if (b.get("amount") or 0) >= self.min_boost]
             latest = max([latest, *times])
-            if time() - latest <= MAX_BOOST_AGE:
+            if latest >= self.started and time() - latest <= MAX_BOOST_AGE:
                 return latest
-        if latest:
+            settled = time() - self.started >= SETTLE_IN
+            if not latest and waited >= RECORD_WAIT and settled and self._newly_listed.get(token):
+                return 0.0
+        if self.started > latest >= time() - MAX_BOOST_AGE - sum(PAYMENT_WAITS):
+            self.emit("skip", f"{token} was boosted before the sniper started")
+        elif latest:
             self.emit("skip", f"{token} last {self.min_boost:g}+ boost was paid {(time() - latest) / 60:.0f} min ago, too old")
         else:
             self.emit("skip", f"{token} Dexscreener shows no single payment of {self.min_boost:g}+")
@@ -335,19 +362,23 @@ class Sniper:
         paid = await self.paid_at(token)
         if paid is None:
             return
-        self.emit("boost", f"{token} new boost of {self.min_boost:g}+, seen {seen_at - paid:.1f}s after payment")
+        timing = f"seen {seen_at - paid:.1f}s after payment" if paid else "no payment record yet"
+        self.emit("boost", f"{token} new boost of {self.min_boost:g}+, {timing}")
         try:
             order, info, pairs = await asyncio.gather(
                 self.chain.order(SOL, token, self.amount, self.taker),
                 self.chain.mint_info(token),
                 self.dex.get_pairs_for_tokens("solana", [token]),
             )
-            liquidity = max(
-                ((p.get("liquidity") or {}).get("usd") or 0 for p in pairs if p["baseToken"]["address"] == token),
-                default=0,
-            )
+            pairs = [p for p in pairs if p["baseToken"]["address"] == token]
+            liquidity = max(((p.get("liquidity") or {}).get("usd") or 0 for p in pairs), default=0)
             if liquidity < self.min_liquidity:
                 raise SnipeError(f"liquidity ${liquidity:,.0f} is under ${self.min_liquidity:,.0f}")
+            born = min((p["pairCreatedAt"] / 1000 for p in pairs if p.get("pairCreatedAt")), default=0)
+            if not born:
+                raise SnipeError("age of the coin is unknown")
+            if (age := (time() - born) / 3600) > self.max_age_hours:
+                raise SnipeError(f"coin is {age:,.0f} hours old, the limit is {self.max_age_hours:g}")
             if trap := mint_trap(info):
                 raise SnipeError(trap)
             tokens = int(order["outAmount"])
@@ -371,6 +402,7 @@ class Sniper:
             "tokens": tokens,
             "decimals": int(info["decimals"]),
             "half_sold": False,
+            "unconfirmed": not paid,
         }
         self.emit("info", f"{token} checked and quoted in {time() - seen_at:.2f}s")
         try:
@@ -524,6 +556,18 @@ class Sniper:
                 reason = reason or f"locked LP fell from {start:.0f}% to {locked:.0f}%"
         self._flag_danger(token, position, "rug", reason)
 
+    async def check_confirmed(self, token: str) -> None:
+        """Sell a coin bought without a payment record if no boost payment shows up in time."""
+        position = self.positions[token]
+        boosts = (await self.dex.get_orders("solana", token)).get("boosts") or []
+        if any(b["paymentTimestamp"] / 1000 >= position["opened_at"] - MAX_BOOST_AGE for b in boosts):
+            position["unconfirmed"] = False
+            self.emit("info", f"{self._name(token)} boost payment confirmed")
+        elif time() - position["opened_at"] >= CONFIRM_WITHIN and not position.get("danger"):
+            position["danger"] = "no boost payment within 10 minutes"
+            self.emit("danger", f"{self._name(token)} {position['danger']}, selling everything")
+        self.save()
+
     async def check_balances(self) -> None:
         """Close positions you sold yourself."""
         if not self.taker or not self._open():
@@ -548,6 +592,8 @@ class Sniper:
             # RugCheck allows 15 calls a minute, so look at one position per round.
             if tokens := list(self._open()):
                 jobs.append(self.check_rug(tokens[rounds % len(tokens)]))
+            if rounds % (CONFIRM_INTERVAL // PRICE_INTERVAL) == 0:
+                jobs += [self.check_confirmed(t) for t, p in self._open().items() if p.get("unconfirmed")]
             if rounds % (BALANCE_INTERVAL // PRICE_INTERVAL) == 0:
                 jobs.append(self.check_balances())
             for result in await asyncio.gather(*jobs, return_exceptions=True):
@@ -562,7 +608,7 @@ class Sniper:
 
 async def run_sniper(
     *, emit: Emit, amount_sol: float, min_boost: float, daily_cap_sol: float,
-    keypair: Keypair | None, min_liquidity: float
+    keypair: Keypair | None, min_liquidity: float, max_age_hours: float
 ) -> None:
     with socket.socket() as lock:
         try:
@@ -574,6 +620,7 @@ async def run_sniper(
             await Sniper(
                 dex=dex, chain=chain, emit=emit, amount_sol=amount_sol, min_boost=min_boost,
                 daily_cap_sol=daily_cap_sol, keypair=keypair, min_liquidity=min_liquidity,
+                max_age_hours=max_age_hours,
             ).run()
 
 

@@ -28,6 +28,7 @@ class FakeDex:
         self.payments: list[tuple[float, float]] = [(30, 5)]  # (amount, seconds ago)
         self.price = 0.0001
         self.liquidity: float | None = 20_000.0
+        self.age_hours: float | None = 1.0
 
     async def get_orders(self, _chain: str, _token: str) -> dict[str, Any]:
         return {"boosts": [{"amount": a, "paymentTimestamp": (time() - ago) * 1000} for a, ago in self.payments]}
@@ -39,6 +40,7 @@ class FakeDex:
                 "quoteToken": {"address": sn.SOL},
                 "priceNative": str(self.price),
                 "liquidity": {"usd": self.liquidity},
+                "pairCreatedAt": self.age_hours and (time() - self.age_hours * 3600) * 1000,
             }
             for t in tokens
         ]
@@ -114,6 +116,7 @@ def make(tmp_path, monkeypatch):
             min_boost=30, daily_cap_sol=cap, keypair=chain.keypair, store=StateStore(tmp_path),
         )
         bot.events = events  # type: ignore[attr-defined]
+        bot.started -= 86_400  # so the payments in these tests count as made while running
         return bot
 
     return build
@@ -277,6 +280,71 @@ def test_minimum_liquidity(make, liquidity, buys) -> None:
     bot.dex.liquidity = liquidity
     asyncio.run(bot.consider(MINT, time()))
     assert (MINT in bot.positions) is buys
+
+
+@pytest.mark.parametrize(("hours", "buys"), [(23.9, True), (24.1, False), (None, False)])
+def test_old_coins_are_skipped(make, hours, buys) -> None:
+    bot = make()
+    bot.dex.age_hours = hours
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+
+
+@pytest.mark.parametrize(("started_ago", "buys"), [(60, True), (30, False)])
+def test_boost_paid_before_the_start_is_ignored(make, started_ago, buys) -> None:
+    bot = make()
+    bot.started = time() - started_ago
+    bot.dex.payments = [(30, 45)]
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+    assert buys or "before the sniper started" in bot.events[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("before", "new", "payments", "buys"),
+    [
+        ([], [row(30, 30)], [], True),
+        ([row(10, 10)], [row(30, 40)], [], False),  # already on the list
+        ([], [row(10, 40)], [], False),  # no single boost of 30
+        ([], [row(30, 30)], [(30, 9000)], False),  # an old payment put back on the list
+    ],
+)
+def test_boost_without_payment_record_needs_a_new_listing(make, before, new, payments, buys) -> None:
+    bot = make()
+    bot.dex.payments = payments
+    bot.new_boosts("rest", before)
+    assert bot.new_boosts("rest", new) == [MINT]
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+    if buys:
+        assert bot.positions[MINT]["unconfirmed"]
+
+
+def test_boost_without_payment_record_right_after_the_start_is_ignored(make) -> None:
+    bot = make()
+    bot.started = time() - 60
+    bot.dex.payments = []
+    bot.new_boosts("rest", [])
+    bot.new_boosts("rest", [row(30, 30)])
+    asyncio.run(bot.consider(MINT, time()))
+    assert not bot.positions
+
+
+@pytest.mark.parametrize(
+    ("held", "payments", "sells"),
+    [(599, [], False), (601, [], True), (601, [(10, 60)], False), (601, [(30, 9000)], True)],
+)
+def test_unconfirmed_buy_is_sold_without_a_boost_payment(make, held, payments, sells) -> None:
+    bot = bought(make)
+    bot.positions[MINT] |= {"unconfirmed": True, "opened_at": time() - held}
+    bot.dex.payments = payments
+
+    async def scenario() -> None:
+        await bot.check_confirmed(MINT)
+        await tick(bot)
+
+    asyncio.run(scenario())
+    assert (bot.positions[MINT]["status"] == "closed") is sells
 
 
 # ── Buying safely ───────────────────────────────────────────────────

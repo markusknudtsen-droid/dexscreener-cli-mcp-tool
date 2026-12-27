@@ -281,6 +281,9 @@ ds snipe --live --amount 0.01  # real money, small first test
 
 | Step | What it does |
 |------|--------------|
+| New boosts only | Ignores every boost paid before the bot was started |
+| New coins only | Skips coins older than 24 hours (`--max-age-hours`), counted from their first trading pool |
+| Missing payment record | Dexscreener sometimes lists a boost without a payment record. A token new to the list is then bought after about 10 seconds, and sold in full if no boost payment shows up within 10 minutes |
 | Skip traps | Skips tokens whose creator can freeze, print, tax or block them, and tokens that cannot be sold |
 | Liquidity | Skips pools under $4,000 (`--min-liquidity`), including tokens with no listed liquidity |
 | Buy | 0.1 SOL per token (`--amount`), once per token, at most 1.5 SOL per 24 hours (`--daily-cap`) |

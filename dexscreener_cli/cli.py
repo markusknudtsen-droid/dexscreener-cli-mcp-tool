@@ -2876,6 +2876,7 @@ def snipe(
     min_boost: Annotated[float, typer.Option(min=1, help="Smallest single boost payment that triggers a buy")] = 30,
     daily_cap: Annotated[float, typer.Option(min=0.001, help="Most SOL to spend in any 24 hours")] = 1.5,
     min_liquidity: Annotated[float, typer.Option(min=0, help="Skip tokens with less pool liquidity (USD)")] = 4000,
+    max_age_hours: Annotated[float, typer.Option(min=0.1, help="Skip coins older than this")] = 24,
 ) -> None:
     """Buy Solana tokens the moment they get a new Dexscreener boost, then manage the exits."""
     path = StateStore().base_dir / ("sniper-live.json" if live else "sniper-paper.json")
@@ -2891,6 +2892,7 @@ def snipe(
         asyncio.run(run_sniper(
             emit=lambda kind, message: console.print(render_snipe_event(kind, message), soft_wrap=True),
             amount_sol=amount, min_boost=min_boost, daily_cap_sol=daily_cap, keypair=keypair, min_liquidity=min_liquidity,
+            max_age_hours=max_age_hours,
         ))
     except SnipeError as exc:
         console.print(render_snipe_event("error", str(exc)))
