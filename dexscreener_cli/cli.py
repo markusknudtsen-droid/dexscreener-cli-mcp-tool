@@ -40,10 +40,8 @@ from .ui import (
     C_GOLD,
     C_GREEN,
     C_LABEL,
-    C_RED,
     C_ROW_ALT,
     C_TEXT,
-    C_WHITE,
     CHAIN_LABEL,
     DIAMOND,
     _age_badge,
@@ -55,7 +53,6 @@ from .ui import (
     build_header,
     count_candidate_transitions,
     fmt_holders,
-    fmt_pct,
     fmt_price,
     fmt_usd,
     holders_text,
@@ -103,7 +100,8 @@ def _app_callback(ctx: typer.Context) -> None:
         return
     store = StateStore()
     if store.get_preset("default") is None:
-        console.print(
+        # stderr, so the hint never corrupts --json output on stdout
+        Console(stderr=True).print(
             "[bold #fbbf24]Tip:[/bold #fbbf24] Run [bold]ds setup[/bold] "
             "to pick your chains and preferences (takes 30 seconds).\n"
         )
@@ -1497,7 +1495,9 @@ def top_new(
 def alpha_drops(
     chains: Annotated[str, typer.Option(help="Comma-separated chain IDs")] = "base,solana",
     limit: Annotated[int, typer.Option(help="Max rows")] = 15,
-    max_age_hours: Annotated[float, typer.Option(help="Only include pairs newer than this age")] = LIVE_DEFAULT_ALPHA_MAX_AGE_HOURS,
+    max_age_hours: Annotated[
+        float, typer.Option(help="Only include pairs newer than this age")
+    ] = LIVE_DEFAULT_ALPHA_MAX_AGE_HOURS,
     profile: Annotated[str, typer.Option(help="Filter profile: strict/balanced/discovery")] = LIVE_DEFAULT_PROFILE,
     min_liquidity_usd: Annotated[float | None, typer.Option(help="Minimum pair liquidity in USD")] = None,
     min_volume_h24_usd: Annotated[float | None, typer.Option(help="Minimum 24h volume in USD")] = None,
@@ -1561,7 +1561,9 @@ def alpha_drops(
 def alpha_drops_watch(
     chains: Annotated[str, typer.Option(help="Comma-separated chain IDs")] = "base,solana",
     limit: Annotated[int, typer.Option(help="Max rows")] = 15,
-    max_age_hours: Annotated[float, typer.Option(help="Only include pairs newer than this age")] = LIVE_DEFAULT_ALPHA_MAX_AGE_HOURS,
+    max_age_hours: Annotated[
+        float, typer.Option(help="Only include pairs newer than this age")
+    ] = LIVE_DEFAULT_ALPHA_MAX_AGE_HOURS,
     interval: Annotated[float, typer.Option(help="Refresh interval seconds")] = LIVE_DEFAULT_INTERVAL_SECONDS,
     profile: Annotated[str, typer.Option(help="Filter profile: strict/balanced/discovery")] = LIVE_DEFAULT_PROFILE,
     min_liquidity_usd: Annotated[float | None, typer.Option(help="Minimum pair liquidity in USD")] = None,
@@ -1678,7 +1680,7 @@ def alpha_drops_watch(
                 elif new_events:
                     status_message = f"{len(new_events)} new alpha drops | {changed_count} changed (alerts disabled)"
                 else:
-                    status_message = (
+                    status_message = (  # noqa: F841
                         f"stable board | {changed_count} changed" if changed_count else "no new alpha drops this cycle"
                     )
 
@@ -1801,7 +1803,9 @@ def new_runners(
 @app.command("new-runners-watch")
 def new_runners_watch(
     chain: Annotated[str, typer.Option(help="Chain ID, defaults to solana")] = LIVE_DEFAULT_RUNNER_CHAIN,
-    watch_chains: Annotated[str | None, typer.Option(help="Comma-separated watch chain list for keyboard switching")] = LIVE_DEFAULT_WATCH_CHAINS,
+    watch_chains: Annotated[
+        str | None, typer.Option(help="Comma-separated watch chain list for keyboard switching")
+    ] = LIVE_DEFAULT_WATCH_CHAINS,
     limit: Annotated[int, typer.Option(help="Number of fresh runners to show")] = 10,
     max_age_hours: Annotated[float, typer.Option(help="Maximum token age in hours")] = LIVE_DEFAULT_RUNNER_MAX_AGE_HOURS,
     interval: Annotated[float, typer.Option(help="Refresh interval seconds")] = LIVE_DEFAULT_INTERVAL_SECONDS,
@@ -1914,7 +1918,7 @@ def new_runners_watch(
                         if new_count or changed_count:
                             status_message = f"{new_count} new | {changed_count} changed"
                         else:
-                            status_message = "stable board"
+                            status_message = "stable board"  # noqa: F841
 
                     view = Group(
                         build_header(),
