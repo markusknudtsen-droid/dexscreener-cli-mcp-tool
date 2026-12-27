@@ -30,6 +30,7 @@ from .config import CACHE_TTL_SECONDS, DEFAULT_CHAINS, ScanFilters
 from .holders import hydrate_pair_holders, hydrate_token_rows_with_holders
 from .models import HotTokenCandidate, PairSnapshot
 from .scanner import HotScanner
+from .sniper import SnipeError, check_services, load_keypair, run_sniper
 from .state import ScanPreset, ScanTask, StateStore, utc_now_iso
 from .task_runner import execute_task_once, select_due_tasks
 from .task_runner import task_filters as runner_task_filters
@@ -67,6 +68,8 @@ from .ui import (
     render_search_disclaimer,
     render_search_table,
     render_setup_summary,
+    render_snipe_event,
+    render_snipe_positions,
     render_status_footer,
     render_top_runner_cards,
 )
@@ -1361,6 +1364,9 @@ def doctor() -> None:
     state_dir = store.base_dir
     checks.append(("State dir", state_dir.exists(), str(state_dir)))
     checks.append(("Dex cache TTL", True, f"{CACHE_TTL_SECONDS}s (set DS_CACHE_TTL_SECONDS to override)"))
+
+    # 8. Sniper connections
+    checks.extend(asyncio.run(check_services()))
 
     # Render
     table = Table(
@@ -2861,6 +2867,36 @@ def state_import(
     console.print(
         f"[green]Imported state ({mode}). presets={counts['presets']} tasks={counts['tasks']} runs={counts['runs']}[/green]"
     )
+
+
+@app.command("snipe")
+def snipe(
+    live: Annotated[bool, typer.Option("--live", help="Trade with real money (default is paper trading)")] = False,
+    amount: Annotated[float, typer.Option(min=0.001, help="SOL to spend per token")] = 0.1,
+    min_boost: Annotated[float, typer.Option(min=1, help="Smallest single boost payment that triggers a buy")] = 30,
+    daily_cap: Annotated[float, typer.Option(min=0.001, help="Most SOL to spend in any 24 hours")] = 1.5,
+) -> None:
+    """Buy Solana tokens the moment they get a new Dexscreener boost, then manage the exits."""
+    path = StateStore().base_dir / ("sniper-live.json" if live else "sniper-paper.json")
+    try:
+        keypair = load_keypair() if live else None
+        if keypair:
+            console.print(render_snipe_event("warn", f"LIVE TRADING with real money from wallet {keypair.pubkey()}"))
+            console.print(render_snipe_event("warn", f"{amount:g} SOL per token, at most {daily_cap:g} SOL per 24 hours"))
+            if Prompt.ask("Type LIVE to start") != "LIVE":
+                raise typer.Exit()
+        else:
+            console.print(render_snipe_event("info", "Paper trading: real prices, no money. Ctrl+C to stop."))
+        asyncio.run(run_sniper(
+            emit=lambda kind, message: console.print(render_snipe_event(kind, message), soft_wrap=True),
+            amount_sol=amount, min_boost=min_boost, daily_cap_sol=daily_cap, keypair=keypair,
+        ))
+    except SnipeError as exc:
+        console.print(render_snipe_event("error", str(exc)))
+        raise typer.Exit(code=1) from exc
+    except KeyboardInterrupt:
+        if path.exists():
+            console.print(render_snipe_positions(json.loads(path.read_text(encoding="utf-8"))["positions"]))
 
 
 if __name__ == "__main__":

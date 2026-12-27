@@ -1,0 +1,204 @@
+openapi: 3.0.3
+info:
+  title: External APIs used by ds snipe
+  version: 1.0.0
+  description: >-
+    Only the calls and fields the sniper relies on. These APIs belong to Dexscreener, Jupiter and
+    RugCheck, so use this file for static audits only, never for live security scans.
+servers:
+  - url: https://api.dexscreener.com
+security: []
+paths:
+  /token-boosts/latest/v1:
+    get:
+      operationId: getLatestBoosts
+      summary: Latest boosted tokens (same address over wss:// is the live stream)
+      responses:
+        "200":
+          description: Boosted tokens
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 200
+                items: {$ref: "#/components/schemas/Boost"}
+        default: {$ref: "#/components/responses/Error"}
+  /orders/v1/solana/{tokenAddress}:
+    get:
+      operationId: getOrders
+      summary: Paid boosts with payment time
+      parameters:
+        - {$ref: "#/components/parameters/TokenAddress"}
+      responses:
+        "200":
+          description: Payments for the token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [boosts]
+                properties:
+                  boosts:
+                    type: array
+                    maxItems: 10000
+                    items:
+                      type: object
+                      required: [amount, paymentTimestamp]
+                      properties:
+                        amount: {type: number, minimum: 0, maximum: 100000}
+                        paymentTimestamp: {type: integer, format: int64, description: Unix time in milliseconds}
+        default: {$ref: "#/components/responses/Error"}
+  /tokens/v1/solana/{tokenAddresses}:
+    get:
+      operationId: getPairs
+      summary: Price and liquidity for up to 30 tokens
+      parameters:
+        - name: tokenAddresses
+          in: path
+          required: true
+          description: Comma-separated token addresses
+          schema: {type: string, maxLength: 1400, pattern: "^[1-9A-HJ-NP-Za-km-z,]+$"}
+      responses:
+        "200":
+          description: Trading pairs
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 1000
+                items:
+                  type: object
+                  required: [baseToken, quoteToken, priceNative]
+                  properties:
+                    baseToken: {$ref: "#/components/schemas/PairToken"}
+                    quoteToken: {$ref: "#/components/schemas/PairToken"}
+                    priceNative: {type: string, maxLength: 64, pattern: "^[0-9.eE+-]+$"}
+                    liquidity:
+                      type: object
+                      properties:
+                        usd: {type: number, minimum: 0}
+        default: {$ref: "#/components/responses/Error"}
+  /swap/v2/order:
+    servers:
+      - url: https://api.jup.ag
+    get:
+      operationId: getSwapOrder
+      summary: Quote, plus an unsigned transaction when taker is given
+      security: [{}, {jupiterKey: []}]
+      parameters:
+        - {name: inputMint, in: query, required: true, schema: {$ref: "#/components/schemas/Address"}}
+        - {name: outputMint, in: query, required: true, schema: {$ref: "#/components/schemas/Address"}}
+        - {name: amount, in: query, required: true, schema: {type: string, maxLength: 20, pattern: "^[0-9]+$"}}
+        - {name: taker, in: query, schema: {$ref: "#/components/schemas/Address"}}
+        - {name: slippageBps, in: query, schema: {type: integer, format: int32, minimum: 0, maximum: 10000}}
+        - {name: excludeRouters, in: query, schema: {type: string, maxLength: 64, pattern: "^[a-z,]+$"}}
+      responses:
+        "200":
+          description: Swap order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [inAmount, outAmount, requestId]
+                properties:
+                  inAmount: {type: string, maxLength: 20, pattern: "^[0-9]+$"}
+                  outAmount: {type: string, maxLength: 20, pattern: "^[0-9]+$"}
+                  requestId: {type: string, maxLength: 64, pattern: "^[0-9A-Za-z-]+$"}
+                  lastValidBlockHeight: {type: string, maxLength: 20, pattern: "^[0-9]+$"}
+                  transaction: {type: string, nullable: true, maxLength: 8192, pattern: "^[A-Za-z0-9+/=]*$"}
+                  errorMessage: {type: string, maxLength: 1000, pattern: "^.*$"}
+        default: {$ref: "#/components/responses/Error"}
+  /swap/v2/execute:
+    servers:
+      - url: https://api.jup.ag
+    post:
+      operationId: executeSwap
+      summary: Land a signed swap
+      security: [{}, {jupiterKey: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [signedTransaction, requestId]
+              properties:
+                signedTransaction: {type: string, maxLength: 8192, pattern: "^[A-Za-z0-9+/=]+$"}
+                requestId: {type: string, maxLength: 64, pattern: "^[0-9A-Za-z-]+$"}
+                lastValidBlockHeight: {type: string, maxLength: 20, pattern: "^[0-9]+$"}
+      responses:
+        "200":
+          description: Result (the sniper checks the outcome on-chain instead of trusting this)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: {type: string, enum: [Success, Failed]}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tokens/{tokenAddress}/report:
+    servers:
+      - url: https://api.rugcheck.xyz
+    get:
+      operationId: getRugReport
+      summary: Rug-pull status and locked liquidity
+      parameters:
+        - {$ref: "#/components/parameters/TokenAddress"}
+      responses:
+        "200":
+          description: Risk report
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rugged: {type: boolean}
+                  markets:
+                    type: array
+                    nullable: true
+                    maxItems: 1000
+                    items:
+                      type: object
+                      properties:
+                        lp:
+                          type: object
+                          nullable: true
+                          properties:
+                            lpLockedPct: {type: number, minimum: 0, maximum: 100}
+                            lpLockedUSD: {type: number, minimum: 0}
+        default: {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    jupiterKey: {type: apiKey, in: header, name: x-api-key}
+  parameters:
+    TokenAddress:
+      name: tokenAddress
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/Address"}
+  responses:
+    Error:
+      description: Rate limit, bad request or server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: {type: string, maxLength: 2000, pattern: "^.*$"}
+  schemas:
+    Address: {type: string, minLength: 32, maxLength: 44, pattern: "^[1-9A-HJ-NP-Za-km-z]+$"}
+    PairToken:
+      type: object
+      required: [address]
+      properties:
+        address: {$ref: "#/components/schemas/Address"}
+        symbol: {type: string, maxLength: 200, pattern: "^.*$"}
+    Boost:
+      type: object
+      required: [chainId, tokenAddress]
+      properties:
+        chainId: {type: string, maxLength: 64, pattern: "^[a-z0-9]+$"}
+        tokenAddress: {type: string, maxLength: 100, pattern: "^[0-9A-Za-z:._-]+$"}
+        amount: {type: number, minimum: 0, maximum: 100000}
+        totalAmount: {type: number, minimum: 0, maximum: 1000000}

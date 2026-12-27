@@ -45,6 +45,7 @@ dexscreener_cli/
   alerts.py       - Discord/Telegram/webhook alert delivery
   task_runner.py   - Task execution and scheduling
   watch_controls.py - Keyboard controls for live mode
+  sniper.py       - Boost sniper (ds snipe): watch, trap checks, Jupiter swaps, exits. Paper by default
 ```
 
 ## Key Architecture
@@ -78,4 +79,4 @@ dexscreener_cli/
 
 ## Dependencies
 
-Python 3.11+, httpx, rich, typer, mcp, python-dotenv. Optional: MORALIS_API_KEY env var for holder data.
+Python 3.11+, httpx, rich, typer, mcp, python-dotenv, websockets, solders. Optional: MORALIS_API_KEY env var for holder data.

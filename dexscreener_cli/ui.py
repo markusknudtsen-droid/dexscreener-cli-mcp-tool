@@ -5,6 +5,7 @@ import shutil
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Any
 
 from rich import box
 from rich.columns import Columns
@@ -123,6 +124,40 @@ def _pct_style(value: float) -> str:
     if value < 0:
         return C_RED
     return C_DIM
+
+
+_SNIPE_STYLES = {
+    "info": C_LABEL, "boost": C_GOLD, "buy": C_GREEN, "sell": C_BLUE,
+    "skip": C_DIM, "warn": C_AMBER, "error": C_RED, "danger": C_RED_BRIGHT,
+}
+
+
+def render_snipe_event(kind: str, message: str) -> Text:
+    line = Text(datetime.now().strftime("%H:%M:%S "), style=C_DIM)
+    line.append(f"{kind.upper():<7}", style=f"bold {_SNIPE_STYLES.get(kind, C_TEXT)}")
+    line.append(_safe_text(message), style=C_TEXT)
+    return line
+
+
+def render_snipe_positions(positions: dict[str, dict[str, Any]]) -> Table:
+    table = Table(
+        title="Sniper positions", box=box.SIMPLE_HEAVY, header_style=f"bold {C_TEXT}",
+        row_styles=["", f"on {C_ROW_ALT}"], border_style=C_BORDER,
+    )
+    table.add_column("Token", style=f"bold {C_GOLD}")
+    for name in ("Paid SOL", "Sold SOL", "Held SOL", "Result"):
+        table.add_column(name, justify="right")
+    table.add_column("Status")
+    for token, p in positions.items():
+        if p["status"] == "failed":
+            continue
+        paid, sold = p["sol_in"] / 1e9, p["sol_out"] / 1e9
+        held = p.get("value", paid) if p["status"] != "closed" else 0.0
+        table.add_row(
+            _safe_text(p["symbol"] or token[:8]), f"{paid:.4f}", f"{sold:.4f}", f"{held:.4f}",
+            _momentum_text((sold + held - paid) / paid * 100), "half sold" if p["half_sold"] and held else p["status"],
+        )
+    return table
 
 
 def _safe_text(value: str) -> str:
