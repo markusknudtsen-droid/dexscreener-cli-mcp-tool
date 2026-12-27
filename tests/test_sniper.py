@@ -28,6 +28,7 @@ class FakeDex:
         self.payments: list[tuple[float, float]] = [(30, 5)]  # (amount, seconds ago)
         self.price = 0.0001
         self.liquidity: float | None = 20_000.0
+        self.age_hours: float | None = 1.0
 
     async def get_orders(self, _chain: str, _token: str) -> dict[str, Any]:
         return {"boosts": [{"amount": a, "paymentTimestamp": (time() - ago) * 1000} for a, ago in self.payments]}
@@ -39,6 +40,7 @@ class FakeDex:
                 "quoteToken": {"address": sn.SOL},
                 "priceNative": str(self.price),
                 "liquidity": {"usd": self.liquidity},
+                "pairCreatedAt": self.age_hours and (time() - self.age_hours * 3600) * 1000,
             }
             for t in tokens
         ]
@@ -56,20 +58,18 @@ class FakeChain:
         self.execute_error: Exception | None = None
         self.lands: list[bool | None] = [True]
         self.rug: tuple[bool, float | None] = (False, 100.0)
-        self.slippage: list[int | None] = []
         self.keypair: Keypair | None = None
 
     async def mint_info(self, _token: str) -> dict[str, Any]:
         return self.info
 
-    async def order(self, sell: str, buy: str, amount: int, taker: str | None = None, slippage_bps: int | None = None):
+    async def order(self, sell: str, buy: str, amount: int, taker: str | None = None):
         if sell == sn.SOL:
             out = amount * 10
         else:
             if not self.route:
                 raise sn.SnipeError("Jupiter: no route")
             out = int(amount / 10 * self.sell_value)
-            self.slippage.append(slippage_bps)
         tx = make_tx(self.keypair) if taker and self.keypair else None
         return {"inAmount": str(amount), "outAmount": str(out), "requestId": "r", "lastValidBlockHeight": "9",
                 "transaction": tx, "sell": sell, "buy": buy}
@@ -116,6 +116,7 @@ def make(tmp_path, monkeypatch):
             min_boost=30, daily_cap_sol=cap, keypair=chain.keypair, store=StateStore(tmp_path),
         )
         bot.events = events  # type: ignore[attr-defined]
+        bot.started -= 86_400  # so the payments in these tests count as made while running
         return bot
 
     return build
@@ -178,6 +179,13 @@ def test_payment_that_shows_up_late_in_the_cached_list_is_still_found(make) -> N
 
     bot.dex.get_orders = orders
     assert time() - asyncio.run(bot.paid_at(MINT)) == pytest.approx(40, abs=2)
+
+
+def test_boost_without_a_payment_record_is_reported(make) -> None:
+    bot = make()
+    bot.dex.payments = []
+    assert asyncio.run(bot.paid_at(MINT)) is None
+    assert "no single payment of 30+" in bot.events[-1][1]
 
 
 def test_too_old_boost_is_reported_with_its_age(make) -> None:
@@ -264,6 +272,79 @@ def test_unsellable_token_is_skipped(make, setup) -> None:
     vars(bot.chain).update(setup)
     asyncio.run(bot.consider(MINT, time()))
     assert bot.positions == {}
+
+
+@pytest.mark.parametrize(("liquidity", "buys"), [(3999.0, False), (4000.0, True), (None, False)])
+def test_minimum_liquidity(make, liquidity, buys) -> None:
+    bot = make()
+    bot.dex.liquidity = liquidity
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+
+
+@pytest.mark.parametrize(("hours", "buys"), [(23.9, True), (24.1, False), (None, False)])
+def test_old_coins_are_skipped(make, hours, buys) -> None:
+    bot = make()
+    bot.dex.age_hours = hours
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+
+
+@pytest.mark.parametrize(("started_ago", "buys"), [(60, True), (30, False)])
+def test_boost_paid_before_the_start_is_ignored(make, started_ago, buys) -> None:
+    bot = make()
+    bot.started = time() - started_ago
+    bot.dex.payments = [(30, 45)]
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+    assert buys or "before the sniper started" in bot.events[-1][1]
+
+
+@pytest.mark.parametrize(
+    ("before", "new", "payments", "buys"),
+    [
+        ([], [row(30, 30)], [], True),
+        ([row(10, 10)], [row(30, 40)], [], False),  # already on the list
+        ([], [row(10, 40)], [], False),  # no single boost of 30
+        ([], [row(30, 30)], [(30, 9000)], False),  # an old payment put back on the list
+    ],
+)
+def test_boost_without_payment_record_needs_a_new_listing(make, before, new, payments, buys) -> None:
+    bot = make()
+    bot.dex.payments = payments
+    bot.new_boosts("rest", before)
+    assert bot.new_boosts("rest", new) == [MINT]
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+    if buys:
+        assert bot.positions[MINT]["unconfirmed"]
+
+
+def test_boost_without_payment_record_right_after_the_start_is_ignored(make) -> None:
+    bot = make()
+    bot.started = time() - 60
+    bot.dex.payments = []
+    bot.new_boosts("rest", [])
+    bot.new_boosts("rest", [row(30, 30)])
+    asyncio.run(bot.consider(MINT, time()))
+    assert not bot.positions
+
+
+@pytest.mark.parametrize(
+    ("held", "payments", "sells"),
+    [(599, [], False), (601, [], True), (601, [(10, 60)], False), (601, [(30, 9000)], True)],
+)
+def test_unconfirmed_buy_is_sold_without_a_boost_payment(make, held, payments, sells) -> None:
+    bot = bought(make)
+    bot.positions[MINT] |= {"unconfirmed": True, "opened_at": time() - held}
+    bot.dex.payments = payments
+
+    async def scenario() -> None:
+        await bot.check_confirmed(MINT)
+        await tick(bot)
+
+    asyncio.run(scenario())
+    assert (bot.positions[MINT]["status"] == "closed") is sells
 
 
 # ── Buying safely ───────────────────────────────────────────────────
@@ -399,17 +480,15 @@ def test_lp_unlock_or_rug_report_sells_everything(make, report, sells) -> None:
     assert (bot.positions[MINT]["status"] == "closed") is sells
 
 
-def test_failed_danger_sale_is_retried_with_more_slippage(make) -> None:
+def test_failed_danger_sale_is_retried(make) -> None:
     bot = bought(make)
     bot.positions[MINT]["danger"] = "test"
-    bot.chain.slippage.clear()
     bot.chain.lands = [False]
     for _ in range(3):
         asyncio.run(tick(bot))
         bot.positions[MINT]["retry_at"] = 0
     bot.chain.lands = [True]
     asyncio.run(tick(bot))
-    assert bot.chain.slippage == [None, 2500, 5000, 5000]
     assert bot.positions[MINT]["status"] == "closed"
 
 
@@ -491,3 +570,22 @@ def test_jupiter_error_becomes_a_readable_message() -> None:
     chain = handler_chain(lambda _r: httpx.Response(200, json=body))
     with pytest.raises(sn.SnipeError, match="Insufficient funds"):
         asyncio.run(chain.order(sn.SOL, MINT, 1, "me"))
+
+
+def test_real_swaps_carry_slippage_and_priority_fee() -> None:
+    seen: list[httpx.QueryParams] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params)
+        return httpx.Response(200, json={"outAmount": "1", "transaction": "x"})
+
+    async def go() -> None:
+        chain = handler_chain(answer)
+        await chain.order(sn.SOL, MINT, 1)
+        await chain.order(sn.SOL, MINT, 1, "me")
+        await chain.order(MINT, sn.SOL, 1, "me")
+
+    asyncio.run(go())
+    assert not {"slippageBps", "priorityFeeLamports"} & set(seen[0])
+    keys = ("slippageBps", "priorityFeeLamports", "broadcastFeeType")
+    assert [[q[k] for k in keys] for q in seen[1:]] == [["2000", "500000", "exactFee"], ["5000", "500000", "exactFee"]]
