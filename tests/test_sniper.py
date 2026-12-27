@@ -160,6 +160,8 @@ def test_first_list_is_ignored_and_only_new_solana_rows_count(make) -> None:
         ([(10, 5), (30, 4000)], False),  # small new boost on top of an old big one
         ([(10, 5), (100, 20)], True),
         ([], False),
+        ([(30, 590)], True),
+        ([(30, 610)], False),
     ],
 )
 def test_needs_one_recent_payment_of_30(make, payments, buys) -> None:
