@@ -187,6 +187,47 @@ def test_too_old_boost_is_reported_with_its_age(make) -> None:
     assert "20 min ago" in bot.events[-1][1]
 
 
+def test_stream_reconnects_and_finds_a_boost_the_open_connection_never_announced(make, monkeypatch) -> None:
+    lists = [[row(30, 30, "Old")], [row(30, 30, "Old"), row(50, 50)]]
+    found = asyncio.Event()
+
+    class Stream:
+        async def __aenter__(self):
+            self.first = True
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            if not self.first:
+                await asyncio.Event().wait()  # connection stays open but silent
+            self.first = False
+            return json.dumps({"data": lists[0] if len(lists) == 1 else lists.pop(0)})
+
+    monkeypatch.setattr(sn.websockets, "connect", lambda *_a, **_k: Stream())
+    monkeypatch.setattr(sn, "STREAM_REFRESH", 0.01)
+
+    async def scenario() -> list[str]:
+        bot = make()
+        tokens: list[str] = []
+
+        async def consider(token: str, _seen: float) -> None:
+            tokens.append(token)
+            found.set()
+
+        bot.consider = consider
+        task = asyncio.create_task(bot._watch_stream())
+        await asyncio.wait_for(found.wait(), 2)
+        task.cancel()
+        return tokens
+
+    assert asyncio.run(scenario()) == [MINT]
+
+
 # ── Traps ───────────────────────────────────────────────────────────
 
 

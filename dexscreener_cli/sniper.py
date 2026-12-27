@@ -41,7 +41,7 @@ LP_UNLOCK_POINTS = 20  # exit when locked LP drops this many percentage points
 PRICE_INTERVAL = 5
 BALANCE_INTERVAL = 60
 REST_INTERVAL = 10
-STREAM_SILENCE = 75  # the server sends a heartbeat every 30 s
+STREAM_REFRESH = 5  # about 10 connections a minute; the documented limit is 60
 SELL_SLIPPAGE = (None, 2500, 5000)  # basis points per attempt; None lets Jupiter choose
 LOCK_PORT = 47831
 
@@ -228,6 +228,7 @@ class Sniper:
             # Strict parse: treating a damaged file as empty would buy everything again.
             json.loads(self._path.read_text(encoding="utf-8"))["positions"] if self._path.exists() else {}
         )
+        self._ssl = httpx.create_ssl_context()
         self._known: dict[str, set[tuple[Any, ...]]] = {}
         self._busy: set[str] = set()
         self._strikes: dict[str, str] = {}
@@ -290,17 +291,28 @@ class Sniper:
             self._spawn(token, self.consider(token, time()))
 
     async def _watch_stream(self) -> None:
-        delay = 1
+        delay, connected = 1, False
         while True:
             try:
-                async with websockets.connect(BOOST_STREAM, ssl=httpx.create_ssl_context(), max_size=2**22) as stream:
-                    self.emit("info", "Live boost stream connected")
-                    delay = 1
-                    while True:
-                        message = json.loads(await asyncio.wait_for(stream.recv(), STREAM_SILENCE))
-                        if "data" in message:
-                            self._handle_rows("stream", message["data"])
+                async with websockets.connect(
+                    BOOST_STREAM, ssl=self._ssl, max_size=2**22, close_timeout=1
+                ) as stream:
+                    if not connected:
+                        self.emit("info", "Boost stream connected")
+                    delay, connected = 1, True
+                    try:
+                        # An open connection was seen to miss new boosts for minutes, while a new
+                        # one always starts with the full, uncached list. So reconnect often.
+                        async with asyncio.timeout(STREAM_REFRESH):
+                            async for raw in stream:
+                                message = json.loads(raw)
+                                if "data" in message:
+                                    self._handle_rows("stream", message["data"])
+                    except TimeoutError:
+                        pass
+                await asyncio.sleep(1)
             except Exception as exc:
+                connected = False
                 self.emit("warn", f"Boost stream dropped ({type(exc).__name__}), reconnecting")
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 30)
