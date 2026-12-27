@@ -284,7 +284,7 @@ ds snipe --live --amount 0.01  # real money, small first test
 | Skip traps | Skips tokens whose creator can freeze, print, tax or block them, and tokens that cannot be sold |
 | Liquidity | Skips pools under $4,000 (`--min-liquidity`), including tokens with no listed liquidity |
 | Buy | 0.1 SOL per token (`--amount`), once per token, at most 1.5 SOL per 24 hours (`--daily-cap`) |
-| Slippage | 50% on every live buy and sell: a trade can fill at up to 50% worse than quoted |
+| Slippage | A live trade can fill at up to 20% (buys) or 50% (sells) worse than quoted |
 | Priority fee | 0.0005 SOL on every live buy and sell, so trades are processed sooner when the network is busy |
 | Take profit | Sells half at +130%. The other half is yours to sell from your wallet |
 | Danger | Sells everything if locked liquidity drops 20 points, liquidity halves, or RugCheck reports a rug pull |
@@ -295,6 +295,17 @@ ds snipe --live --amount 0.01  # real money, small first test
 2. Get two free keys: [Helius](https://dashboard.helius.dev) (Solana connection) and [Jupiter](https://developers.jup.ag/portal) (swaps). Dexscreener needs no key.
 3. Copy `.env.example` to `.env` and fill in the three sniper lines. **Never share `SOLANA_PRIVATE_KEY`.**
 4. Run `ds doctor`, then `ds snipe --live --amount 0.01`.
+
+**Run it without a PC**
+
+An always-on server such as [Railway](https://railway.com) (from $5 a month) runs the bot, and you manage it in a phone browser.
+
+1. On Railway, create a project from this GitHub repository. It starts in paper mode.
+2. Attach a volume (storage that survives restarts) with mount path `/root/.dexscreener-cli`.
+3. For live trading, add these under Variables, then deploy: `SOLANA_PRIVATE_KEY`, `SOLANA_RPC_URL`, `JUPITER_API_KEY`, `SNIPE_AMOUNT` (SOL per token, 0.01 if left out) and `SNIPE_LIVE` set to `LIVE`. Seal the private key, and use a new wallet: the key is stored with the hosting company.
+4. Follow the trades under Deploy Logs. Delete `SNIPE_LIVE` and deploy again to stop live trading. The bot then no longer sells what it holds, so sell that in your wallet app.
+
+Never run the same wallet in two places at once.
 
 **Know the risks**
 

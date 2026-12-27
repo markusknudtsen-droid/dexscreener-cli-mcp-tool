@@ -43,7 +43,7 @@ BALANCE_INTERVAL = 60
 REST_INTERVAL = 10
 STREAM_REFRESH = 5  # about 10 connections a minute; the documented limit is 60
 PRIORITY_FEE = 500_000  # lamports (0.0005 SOL) per live swap, to land ahead of others when blocks are full
-SLIPPAGE = 5000  # basis points (50%): the worst fill accepted, on buys and sells
+BUY_SLIPPAGE, SELL_SLIPPAGE = 2000, 5000  # basis points: worst fill accepted (20% on buys, 50% on sells)
 LOCK_PORT = 47831
 
 Emit = Callable[[str, str], None]
@@ -167,7 +167,7 @@ class Chain:
         params: dict[str, Any] = {"inputMint": sell, "outputMint": buy, "amount": amount, "excludeRouters": "jupiterz"}
         if taker:
             params |= {
-                "taker": taker, "slippageBps": SLIPPAGE,
+                "taker": taker, "slippageBps": BUY_SLIPPAGE if sell == SOL else SELL_SLIPPAGE,
                 "priorityFeeLamports": PRIORITY_FEE, "broadcastFeeType": "exactFee",
             }
         resp = await self.http.get(f"{JUPITER}/order", params=params, headers=self._jupiter_headers)

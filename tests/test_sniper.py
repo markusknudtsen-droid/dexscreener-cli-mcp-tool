@@ -507,9 +507,10 @@ def test_real_swaps_carry_slippage_and_priority_fee() -> None:
     async def go() -> None:
         chain = handler_chain(answer)
         await chain.order(sn.SOL, MINT, 1)
+        await chain.order(sn.SOL, MINT, 1, "me")
         await chain.order(MINT, sn.SOL, 1, "me")
 
     asyncio.run(go())
     assert not {"slippageBps", "priorityFeeLamports"} & set(seen[0])
-    sent = [seen[1][k] for k in ("slippageBps", "priorityFeeLamports", "broadcastFeeType")]
-    assert sent == ["5000", "500000", "exactFee"]
+    keys = ("slippageBps", "priorityFeeLamports", "broadcastFeeType")
+    assert [[q[k] for k in keys] for q in seen[1:]] == [["2000", "500000", "exactFee"], ["5000", "500000", "exactFee"]]
