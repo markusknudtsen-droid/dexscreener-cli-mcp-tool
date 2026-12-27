@@ -286,6 +286,8 @@ class Sniper:
                 return latest
         if latest:
             self.emit("skip", f"{token} last {self.min_boost:g}+ boost was paid {(time() - latest) / 60:.0f} min ago, too old")
+        else:
+            self.emit("skip", f"{token} Dexscreener shows no single payment of {self.min_boost:g}+")
         return None
 
     def _handle_rows(self, source: str, rows: list[dict[str, Any]]) -> None:

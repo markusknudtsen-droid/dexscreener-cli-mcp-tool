@@ -178,6 +178,13 @@ def test_payment_that_shows_up_late_in_the_cached_list_is_still_found(make) -> N
     assert time() - asyncio.run(bot.paid_at(MINT)) == pytest.approx(40, abs=2)
 
 
+def test_boost_without_a_payment_record_is_reported(make) -> None:
+    bot = make()
+    bot.dex.payments = []
+    assert asyncio.run(bot.paid_at(MINT)) is None
+    assert "no single payment of 30+" in bot.events[-1][1]
+
+
 def test_too_old_boost_is_reported_with_its_age(make) -> None:
     bot = make()
     bot.dex.payments = [(30, 1200)]
