@@ -212,7 +212,9 @@ class Sniper:
         daily_cap_sol: float,
         keypair: Keypair | None = None,
         store: StateStore | None = None,
+        min_liquidity: float = 4000,
     ) -> None:
+        self.min_liquidity = min_liquidity
         self.dex = dex
         self.chain = chain
         self.emit = emit
@@ -333,9 +335,17 @@ class Sniper:
             return
         self.emit("boost", f"{token} new boost of {self.min_boost:g}+, seen {seen_at - paid:.1f}s after payment")
         try:
-            order, info = await asyncio.gather(
-                self.chain.order(SOL, token, self.amount, self.taker), self.chain.mint_info(token)
+            order, info, pairs = await asyncio.gather(
+                self.chain.order(SOL, token, self.amount, self.taker),
+                self.chain.mint_info(token),
+                self.dex.get_pairs_for_tokens("solana", [token]),
             )
+            liquidity = max(
+                ((p.get("liquidity") or {}).get("usd") or 0 for p in pairs if p["baseToken"]["address"] == token),
+                default=0,
+            )
+            if liquidity < self.min_liquidity:
+                raise SnipeError(f"liquidity ${liquidity:,.0f} is under ${self.min_liquidity:,.0f}")
             if trap := mint_trap(info):
                 raise SnipeError(trap)
             tokens = int(order["outAmount"])
@@ -553,7 +563,8 @@ class Sniper:
 
 
 async def run_sniper(
-    *, emit: Emit, amount_sol: float, min_boost: float, daily_cap_sol: float, keypair: Keypair | None
+    *, emit: Emit, amount_sol: float, min_boost: float, daily_cap_sol: float,
+    keypair: Keypair | None, min_liquidity: float
 ) -> None:
     with socket.socket() as lock:
         try:
@@ -564,7 +575,7 @@ async def run_sniper(
         async with DexScreenerClient(cache_ttl_seconds=0) as dex, chain.http:
             await Sniper(
                 dex=dex, chain=chain, emit=emit, amount_sol=amount_sol, min_boost=min_boost,
-                daily_cap_sol=daily_cap_sol, keypair=keypair,
+                daily_cap_sol=daily_cap_sol, keypair=keypair, min_liquidity=min_liquidity,
             ).run()
 
 

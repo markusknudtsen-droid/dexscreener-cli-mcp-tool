@@ -266,6 +266,14 @@ def test_unsellable_token_is_skipped(make, setup) -> None:
     assert bot.positions == {}
 
 
+@pytest.mark.parametrize(("liquidity", "buys"), [(3999.0, False), (4000.0, True), (None, False)])
+def test_minimum_liquidity(make, liquidity, buys) -> None:
+    bot = make()
+    bot.dex.liquidity = liquidity
+    asyncio.run(bot.consider(MINT, time()))
+    assert (MINT in bot.positions) is buys
+
+
 # ── Buying safely ───────────────────────────────────────────────────
 
 

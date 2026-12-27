@@ -282,6 +282,7 @@ ds snipe --live --amount 0.01  # real money, small first test
 | Step | What it does |
 |------|--------------|
 | Skip traps | Skips tokens whose creator can freeze, print, tax or block them, and tokens that cannot be sold |
+| Liquidity | Skips pools under $4,000 (`--min-liquidity`), including tokens with no listed liquidity |
 | Buy | 0.1 SOL per token (`--amount`), once per token, at most 1.5 SOL per 24 hours (`--daily-cap`) |
 | Take profit | Sells half at +130%. The other half is yours to sell from your wallet |
 | Danger | Sells everything if locked liquidity drops 20 points, liquidity halves, or RugCheck reports a rug pull |
