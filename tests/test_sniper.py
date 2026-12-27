@@ -56,20 +56,18 @@ class FakeChain:
         self.execute_error: Exception | None = None
         self.lands: list[bool | None] = [True]
         self.rug: tuple[bool, float | None] = (False, 100.0)
-        self.slippage: list[int | None] = []
         self.keypair: Keypair | None = None
 
     async def mint_info(self, _token: str) -> dict[str, Any]:
         return self.info
 
-    async def order(self, sell: str, buy: str, amount: int, taker: str | None = None, slippage_bps: int | None = None):
+    async def order(self, sell: str, buy: str, amount: int, taker: str | None = None):
         if sell == sn.SOL:
             out = amount * 10
         else:
             if not self.route:
                 raise sn.SnipeError("Jupiter: no route")
             out = int(amount / 10 * self.sell_value)
-            self.slippage.append(slippage_bps)
         tx = make_tx(self.keypair) if taker and self.keypair else None
         return {"inAmount": str(amount), "outAmount": str(out), "requestId": "r", "lastValidBlockHeight": "9",
                 "transaction": tx, "sell": sell, "buy": buy}
@@ -407,17 +405,15 @@ def test_lp_unlock_or_rug_report_sells_everything(make, report, sells) -> None:
     assert (bot.positions[MINT]["status"] == "closed") is sells
 
 
-def test_failed_danger_sale_is_retried_with_more_slippage(make) -> None:
+def test_failed_danger_sale_is_retried(make) -> None:
     bot = bought(make)
     bot.positions[MINT]["danger"] = "test"
-    bot.chain.slippage.clear()
     bot.chain.lands = [False]
     for _ in range(3):
         asyncio.run(tick(bot))
         bot.positions[MINT]["retry_at"] = 0
     bot.chain.lands = [True]
     asyncio.run(tick(bot))
-    assert bot.chain.slippage == [None, 2500, 5000, 5000]
     assert bot.positions[MINT]["status"] == "closed"
 
 
@@ -499,3 +495,21 @@ def test_jupiter_error_becomes_a_readable_message() -> None:
     chain = handler_chain(lambda _r: httpx.Response(200, json=body))
     with pytest.raises(sn.SnipeError, match="Insufficient funds"):
         asyncio.run(chain.order(sn.SOL, MINT, 1, "me"))
+
+
+def test_real_swaps_carry_slippage_and_priority_fee() -> None:
+    seen: list[httpx.QueryParams] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params)
+        return httpx.Response(200, json={"outAmount": "1", "transaction": "x"})
+
+    async def go() -> None:
+        chain = handler_chain(answer)
+        await chain.order(sn.SOL, MINT, 1)
+        await chain.order(MINT, sn.SOL, 1, "me")
+
+    asyncio.run(go())
+    assert not {"slippageBps", "priorityFeeLamports"} & set(seen[0])
+    sent = [seen[1][k] for k in ("slippageBps", "priorityFeeLamports", "broadcastFeeType")]
+    assert sent == ["5000", "500000", "exactFee"]

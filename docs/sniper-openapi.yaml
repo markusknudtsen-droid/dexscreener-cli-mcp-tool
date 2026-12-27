@@ -91,6 +91,8 @@ paths:
         - {name: amount, in: query, required: true, schema: {type: string, maxLength: 20, pattern: "^[0-9]+$"}}
         - {name: taker, in: query, schema: {$ref: "#/components/schemas/Address"}}
         - {name: slippageBps, in: query, schema: {type: integer, format: int32, minimum: 0, maximum: 10000}}
+        - {name: priorityFeeLamports, in: query, schema: {type: integer, format: int32, minimum: 0, maximum: 10000000}}
+        - {name: broadcastFeeType, in: query, schema: {type: string, enum: [maxCap, exactFee]}}
         - {name: excludeRouters, in: query, schema: {type: string, maxLength: 64, pattern: "^[a-z,]+$"}}
       responses:
         "200":

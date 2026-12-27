@@ -42,7 +42,8 @@ PRICE_INTERVAL = 5
 BALANCE_INTERVAL = 60
 REST_INTERVAL = 10
 STREAM_REFRESH = 5  # about 10 connections a minute; the documented limit is 60
-SELL_SLIPPAGE = (None, 2500, 5000)  # basis points per attempt; None lets Jupiter choose
+PRIORITY_FEE = 500_000  # lamports (0.0005 SOL) per live swap, to land ahead of others when blocks are full
+SLIPPAGE = 5000  # basis points (50%): the worst fill accepted, on buys and sells
 LOCK_PORT = 47831
 
 Emit = Callable[[str, str], None]
@@ -162,14 +163,13 @@ class Chain:
             return False
         return True if status.get("confirmationStatus") in ("confirmed", "finalized") else None
 
-    async def order(
-        self, sell: str, buy: str, amount: int, taker: str | None = None, slippage_bps: int | None = None
-    ) -> dict[str, Any]:
+    async def order(self, sell: str, buy: str, amount: int, taker: str | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {"inputMint": sell, "outputMint": buy, "amount": amount, "excludeRouters": "jupiterz"}
         if taker:
-            params["taker"] = taker
-        if slippage_bps is not None:
-            params["slippageBps"] = slippage_bps
+            params |= {
+                "taker": taker, "slippageBps": SLIPPAGE,
+                "priorityFeeLamports": PRIORITY_FEE, "broadcastFeeType": "exactFee",
+            }
         resp = await self.http.get(f"{JUPITER}/order", params=params, headers=self._jupiter_headers)
         try:
             body = resp.json()
@@ -460,12 +460,8 @@ class Sniper:
         if not amount:
             return  # the balance pass closes it
         position["tokens"] = amount
-        fails = position.get("sell_fails", 0)
         try:
-            order = await self.chain.order(
-                token, SOL, amount // 2 if kind == "half" else amount, self.taker,
-                SELL_SLIPPAGE[min(fails, len(SELL_SLIPPAGE) - 1)] if kind == "all" else None,
-            )
+            order = await self.chain.order(token, SOL, amount // 2 if kind == "half" else amount, self.taker)
             if kind == "half" and 2 * int(order["outAmount"]) < TAKE_PROFIT * position["sol_in"]:
                 return  # the listed price was not really obtainable
             await self._swap(token, position, kind, order)
