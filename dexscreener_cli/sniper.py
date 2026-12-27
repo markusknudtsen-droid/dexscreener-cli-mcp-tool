@@ -32,7 +32,6 @@ SOL = "So11111111111111111111111111111111111111112"
 LAMPORTS = 1_000_000_000
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 
-MAX_BOOST_AGE = 600  # seconds; an older payment is a stale row, not a new boost
 PAYMENT_WAITS = (0, 1, 2, 3, 4, 10, 20, 30)  # payment lists are cached for up to 60 s, so keep asking a little longer
 MIN_ROUND_TRIP = 0.5  # buying and instantly selling must return at least half
 TAKE_PROFIT = 2.3  # +130%
@@ -293,7 +292,7 @@ class Sniper:
         return [t for t in fresh if t not in self.positions and t not in self._busy]
 
     async def paid_at(self, token: str) -> float | None:
-        """When a single payment of at least `min_boost` was made, if that was just now.
+        """When a single payment of at least `min_boost` was made, if that was after the start.
 
         0 means: newly listed, but Dexscreener has no record of the payment (that happens).
         """
@@ -304,15 +303,13 @@ class Sniper:
             boosts = (await self.dex.get_orders("solana", token)).get("boosts") or []
             times = [b["paymentTimestamp"] / 1000 for b in boosts if (b.get("amount") or 0) >= self.min_boost]
             latest = max([latest, *times])
-            if latest >= self.started and time() - latest <= MAX_BOOST_AGE:
+            if latest >= self.started:
                 return latest
             settled = time() - self.started >= SETTLE_IN
             if not latest and waited >= RECORD_WAIT and settled and self._newly_listed.get(token):
                 return 0.0
-        if self.started > latest >= time() - MAX_BOOST_AGE - sum(PAYMENT_WAITS):
+        if latest:
             self.emit("skip", f"{token} was boosted before the sniper started")
-        elif latest:
-            self.emit("skip", f"{token} last {self.min_boost:g}+ boost was paid {(time() - latest) / 60:.0f} min ago, too old")
         else:
             self.emit("skip", f"{token} Dexscreener shows no single payment of {self.min_boost:g}+")
         return None
@@ -560,7 +557,7 @@ class Sniper:
         """Sell a coin bought without a payment record if no boost payment shows up in time."""
         position = self.positions[token]
         boosts = (await self.dex.get_orders("solana", token)).get("boosts") or []
-        if any(b["paymentTimestamp"] / 1000 >= position["opened_at"] - MAX_BOOST_AGE for b in boosts):
+        if any(b["paymentTimestamp"] / 1000 >= position["opened_at"] - CONFIRM_WITHIN for b in boosts):
             position["unconfirmed"] = False
             self.emit("info", f"{self._name(token)} boost payment confirmed")
         elif time() - position["opened_at"] >= CONFIRM_WITHIN and not position.get("danger"):

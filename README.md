@@ -312,7 +312,7 @@ Never run the same wallet in two places at once.
 
 **Know the risks**
 
-- Run paper mode for a day first. Each buy shows how many seconds after payment the boost became visible. Boosts paid more than 10 minutes ago are skipped.
+- Run paper mode for a day first. Each buy shows how many seconds after payment the boost became visible. Only boosts paid after the bot was started are bought, however old the payment is by the time Dexscreener shows it.
 - Boosts are paid advertising, not a quality signal. Most of these tokens lose value.
 - There is no regular stop-loss. A price fall of about 75% also halves liquidity, which does trigger a sale.
 - A rug pull can happen in one transaction, faster than any bot can sell.
