@@ -32,7 +32,7 @@ SOL = "So11111111111111111111111111111111111111112"
 LAMPORTS = 1_000_000_000
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 
-MAX_BOOST_AGE = 300  # seconds; an older payment is a stale row, not a new boost
+MAX_BOOST_AGE = 600  # seconds; an older payment is a stale row, not a new boost
 PAYMENT_WAITS = (0, 1, 2, 3, 4, 10, 20, 30)  # payment lists are cached for up to 60 s, so keep asking a little longer
 MIN_ROUND_TRIP = 0.5  # buying and instantly selling must return at least half
 TAKE_PROFIT = 2.3  # +130%
