@@ -157,14 +157,14 @@ def test_first_list_is_ignored_and_only_new_solana_rows_count(make) -> None:
         ([(30, 5)], True),
         ([(29, 5)], False),
         ([(10, 5), (10, 60), (10, 90)], False),  # adds up to 30, but no single payment does
-        ([(10, 5), (30, 4000)], False),  # small new boost on top of an old big one
+        ([(10, 5), (30, 90_000)], False),  # small new boost on top of a big one from before the start
         ([(10, 5), (100, 20)], True),
         ([], False),
-        ([(30, 590)], True),
-        ([(30, 610)], False),
+        ([(30, 9000)], True),  # hours old, but paid after the start
+        ([(30, 90_000)], False),  # paid before the start
     ],
 )
-def test_needs_one_recent_payment_of_30(make, payments, buys) -> None:
+def test_needs_one_payment_of_30_after_the_start(make, payments, buys) -> None:
     bot = make()
     bot.dex.payments = payments
     asyncio.run(bot.consider(MINT, time()))
@@ -173,7 +173,7 @@ def test_needs_one_recent_payment_of_30(make, payments, buys) -> None:
 
 def test_payment_that_shows_up_late_in_the_cached_list_is_still_found(make) -> None:
     bot = make()
-    answers = [[(30, 9000)], [(30, 9000)], [(30, 9000), (50, 40)]]
+    answers = [[(30, 90_000)], [(30, 90_000)], [(30, 90_000), (50, 40)]]
 
     async def orders(_chain: str, _token: str) -> dict[str, Any]:
         bot.dex.payments = answers.pop(0)
@@ -188,13 +188,6 @@ def test_boost_without_a_payment_record_is_reported(make) -> None:
     bot.dex.payments = []
     assert asyncio.run(bot.paid_at(MINT)) is None
     assert "no single payment of 30+" in bot.events[-1][1]
-
-
-def test_too_old_boost_is_reported_with_its_age(make) -> None:
-    bot = make()
-    bot.dex.payments = [(30, 1200)]
-    assert asyncio.run(bot.paid_at(MINT)) is None
-    assert "20 min ago" in bot.events[-1][1]
 
 
 def test_stream_reconnects_and_finds_a_boost_the_open_connection_never_announced(make, monkeypatch) -> None:
@@ -308,7 +301,7 @@ def test_boost_paid_before_the_start_is_ignored(make, started_ago, buys) -> None
         ([], [row(30, 30)], [], True),
         ([row(10, 10)], [row(30, 40)], [], False),  # already on the list
         ([], [row(10, 40)], [], False),  # no single boost of 30
-        ([], [row(30, 30)], [(30, 9000)], False),  # an old payment put back on the list
+        ([], [row(30, 30)], [(30, 90_000)], False),  # paid before the start, put back on the list
     ],
 )
 def test_boost_without_payment_record_needs_a_new_listing(make, before, new, payments, buys) -> None:
